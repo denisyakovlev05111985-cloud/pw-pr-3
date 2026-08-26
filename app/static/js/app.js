@@ -15,34 +15,32 @@ const recDelete = document.getElementById("recDelete");
 const recSend = document.getElementById("recSend");
 
 let uploadFile;
+let recorder, chunks = [], recordedBlob = null, timerId = null, startedAt = 0, recording = false;
 
 function formatBytes(bytes) {
-    if(bytes < 1024) return bytes + "B";
-    if(bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + "КБ";
-    return (bytes / (1024 * 1024)).toFixed(2) + "МБ";
-
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " КБ";
+    return (bytes / (1024 * 1024)).toFixed(2) + " МБ";
 }
 
 function setTranscript(text) {
-    if(text) {
+    if (text) {
         transcriptionBody.textContent = text;
-        transcriptionBody.className = "border border-[#e5e5e5] bg-[#fafafa] min-h-[88px] rounded-lg p-4 text-left text-xs text-black whitespace-pre-wrap"
+        transcriptionBody.className = "border border-[#e5e5e5] bg-[#fafafa] min-h-[88px] rounded-lg p-4 text-left text-xs text-black whitespace-pre-wrap";
     } else {
-        transcriptionBody.textContent = "Текст появится здесь после распознования аудио";
-        transcriptionBody.className = "border border-[#e5e5e5] bg-[#fafafa] min-h-[88px] rounded-lg p-4 flex items-center justify-center text-xs text-[#737373]"
-
+        transcriptionBody.textContent = "Текст появится здесь после распознавания аудио";
+        transcriptionBody.className = "border border-[#e5e5e5] bg-[#fafafa] min-h-[88px] rounded-lg p-4 flex items-center justify-center text-xs text-[#737373]";
     }
 }
 
-
+// Загрузка файла
 uploadBtn.addEventListener("click", () => fileInput.click());
 
 fileInput.addEventListener("change", () => {
     const file = fileInput.files[0];
+    if (!file) return;
 
-    if(!file) return;
-
-    uploadedFile = file;
+    uploadFile = file; // исправлено: используем объявленную переменную
 
     fileName.textContent = file.name;
     fileSize.textContent = formatBytes(file.size);
@@ -52,104 +50,105 @@ fileInput.addEventListener("change", () => {
 });
 
 upSend.addEventListener("click", () => {
-    if(uploadedFile) {
+    if (uploadFile) {
         upSend.disabled = true;
-        sendFile(uploadedFile);
+        sendFile(uploadFile, uploadFile.name);
     }
 });
 
 upDelete.addEventListener("click", () => {
-    uploadedFile = undefined;
+    uploadFile = undefined;
     fileInput.value = "";
     upActions.hidden = true;
-    
+    uploadMusic.hidden = true;
 });
 
-function sendFile(file, filename) {
+// Отправка файла (лучше использовать fetch)
+async function sendFile(file, filename) {
     const formData = new FormData();
     formData.append("audio", file, filename);
 
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/voice/upload", true);
-
-    xhr.upload.onprogress = (event) => {
-        if(event.lengthComputable) {
-            const percent = Math.round(
-                (event.loaded / event.total) * 100
-            );
-            console.log(`Загружено: ${percent}`)
-        }
-    };
-
-    xhr.onload = () => {
-        if(xhr.status >= 200 && xhr.status < 300) {
-            console.log(`Успех:`, JSON.parse(xhr.responseText));
-            setTranscript(JSON.parse(xhr.responseText).text)
-        } else {
-            console.log("Ошибка сервера:", xhr.status);
-        }
-        upSend.disabled = false;
-    }
-
-    xhr.onerror = () => {
-        console.log("Ошибка сети");
-        upSend.disabled = false;
-    };
-    
-
-    xhr.send(formData);
-}
-
-let recorder, chunks = [], recordedBlob = null, timerId = null, startedAt = 0, recording = false;
-
-function startRecording() {
     try {
-        stream = navigation.mediaDevices.getUserMedia({ audio: true});
-    } catch(e) {
-        console.error(e);
-        return;
+        const response = await fetch("/api/voice/upload", {
+            method: "POST",
+            body: formData,
+        });
+
+        if (!response.ok) {
+            throw new Error(`Ошибка сервера: ${response.status}`);
+        }
+
+        const data = await response.json();
+        setTranscript(data.text);
+    } catch (err) {
+        console.error(err);
+        alert("Не удалось отправить файл");
+    } finally {
+        upSend.disabled = false;
+        recSend.disabled = false;
     }
-    recorder = new MediaRecorder(stream);
-    chunks = [];
-    recorder.ondataavailable = (e) => chunks.push(e.data);
-    recorder.onstop = () => {
-        recordedBlob = new Blob(chunks, { type: recorder.minType || "audio/webm"});
-        recAudio.src = URL.createObjectURL(recordedBlob);
-        recAudio.hidden = false;
-        recActions.hidden = false;
-        stream.getTracks().forEach(t => t.stop());
-    };
-
-    recorder.start();
-
-    recording = true;
-    // recordIcon.className = "ph-fill ph-stop";
-    recAudio.hidden = true;
-    recActions.hidden = true;
-    startedAt = Date.now();
-    timerId = setInterval(() => { recTimer.textContent = formatTime((Date.now() - startedAt) / 1000) }, 250)
 }
 
-function stopRecording () {
+// Запись с микрофона
+function startRecording() {
+    if (recording) return;
+
+    navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(stream => {
+            recorder = new MediaRecorder(stream);
+            chunks = [];
+
+            recorder.ondataavailable = e => chunks.push(e.data);
+            recorder.onstop = () => {
+                recordedBlob = new Blob(chunks, { type: "audio/webm" });
+                recAudio.src = URL.createObjectURL(recordedBlob);
+                recAudio.hidden = false;
+                recActions.hidden = false;
+                stream.getTracks().forEach(t => t.stop());
+            };
+
+            recorder.start();
+            recording = true;
+            recAudio.hidden = true;
+            recActions.hidden = true;
+            startedAt = Date.now();
+            timerId = setInterval(() => {
+                recTimer.textContent = formatTime((Date.now() - startedAt) / 1000);
+            }, 250);
+        })
+        .catch(err => {
+            console.error("Ошибка доступа к микрофону:", err);
+            alert("Не удалось получить доступ к микрофону. Проверьте разрешения браузера.");
+        });
+}
+
+function stopRecording() {
+    if (!recording || !recorder) return;
     recorder.stop();
     recording = false;
     clearInterval(timerId);
 }
 
 record.addEventListener("click", () => recording ? stopRecording() : startRecording());
+
 recSend.addEventListener("click", () => {
-    if(recordedBlob) sendFile(recordedBlob, `recording_${Date.now()}.webm`);
+    if (recordedBlob) {
+        recSend.disabled = true;
+        sendFile(recordedBlob, `recording_${Date.now()}.webm`);
+    }
 });
 
 recDelete.addEventListener("click", () => {
     recordedBlob = null;
     recAudio.hidden = true;
     recAudio.src = "";
-    recActions.hidden = null;
+    recActions.hidden = true; // было hidden = null — исправлено
     recTimer.textContent = "00:00";
 });
 
 function formatTime(sec) {
     sec = Math.max(0, Math.floor(sec));
-    return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+    const minutes = String(Math.floor(sec / 60)).padStart(2, "0");
+    const seconds = String(sec % 60).padStart(2, "0");
+    return `${minutes}:${seconds}`;
 }
